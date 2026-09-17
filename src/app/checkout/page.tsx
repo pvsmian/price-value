@@ -8,7 +8,7 @@ import { getUserById } from "@/lib/users";
 import { formatPrice, generateOrderId } from "@/lib/formatters";
 import { Order } from "@/types";
 import Link from "next/link";
-import { verifyCaptcha } from "@/app/actions";
+import { verifyCaptcha, TransactionData } from "@/app/actions";
 import { useReCaptcha } from "@/components/auth/ReCaptchaProvider";
 
 export default function CheckoutPage() {
@@ -118,7 +118,38 @@ export default function CheckoutPage() {
     }
 
     const token = await executeRecaptcha("checkout");
-    const captchaVerification = await verifyCaptcha(token, "checkout");
+    
+    const cardDigits = paymentInfo.cardNumber.replace(/\s/g, "");
+    const cardBin = cardDigits.slice(0, 6); // First 6 digits
+    const cardLastFour = cardDigits.slice(-4);
+    
+    // Prepare transaction data for reCAPTCHA Fraud Prevention
+    const transactionData = {
+      transactionId: `txn-${Date.now()}`,
+      paymentMethod: "credit-card",
+      cardBin,
+      cardLastFour,
+      currencyCode: "USD",
+      value: total,
+      user: {
+        email: shippingInfo.email,
+        phoneNumber: shippingInfo.phone,
+      },
+      billingAddress: {
+        recipient: `${shippingInfo.firstName} ${shippingInfo.lastName}`,
+        address: [shippingInfo.street],
+        locality: shippingInfo.city,
+        administrativeArea: shippingInfo.state,
+        regionCode: "USA",
+        postalCode: shippingInfo.zipCode,
+      },
+    };
+    
+    const captchaVerification = await verifyCaptcha(token, "checkout", transactionData, {
+      accountId: user?.userId,
+      email: shippingInfo.email,
+      phoneNumber: shippingInfo.phone || undefined,
+    });
 
     if (!captchaVerification.success) {
       setErrors((prev) => ({
@@ -128,8 +159,12 @@ export default function CheckoutPage() {
       return;
     }
 
+    // Log fraud prevention assessment if available
+    if (captchaVerification.fraudPrevention) {
+      console.log("Fraud Prevention Assessment:", captchaVerification.fraudPrevention);
+    }
+
     orderPlacedRef.current = true;
-    const cardDigits = paymentInfo.cardNumber.replace(/\s/g, "");
     const order: Order = {
       orderId: generateOrderId(),
       items: [...items],
@@ -144,12 +179,68 @@ export default function CheckoutPage() {
         zipCode: shippingInfo.zipCode,
         country: "US",
       },
-      paymentLast4: cardDigits.slice(-4),
+      paymentLast4: cardLastFour,
       placedAt: new Date().toISOString(),
     };
     localStorage.setItem("pv-last-order", JSON.stringify(order));
     clearCart();
     router.push("/checkout/confirmation");
+  };
+
+    const handleCoolStuff = async () => {
+    if (!executeRecaptcha) {
+      setErrors((prev) => ({ ...prev, submit: "Recaptcha not ready" }));
+      return;
+    }
+
+    const token = await executeRecaptcha("coolStuff");
+    
+    const cardDigits = paymentInfo.cardNumber.replace(/\s/g, "");
+    const cardBin = cardDigits.slice(0, 6); // First 6 digits
+    const cardLastFour = cardDigits.slice(-4);
+    
+    // Prepare transaction data for reCAPTCHA Fraud Prevention
+    const transactionData = {
+      transactionId: `txn-${Date.now()}`,
+      paymentMethod: "credit-card",
+      cardBin,
+      cardLastFour,
+      currencyCode: "USD",
+      value: total,
+      user: {
+        email: shippingInfo.email,
+        phoneNumber: shippingInfo.phone,
+      },
+      billingAddress: {
+        recipient: `${shippingInfo.firstName} ${shippingInfo.lastName}`,
+        address: [shippingInfo.street],
+        locality: shippingInfo.city,
+        administrativeArea: shippingInfo.state,
+        regionCode: "USA",
+        postalCode: shippingInfo.zipCode,
+      },
+    };
+    
+    const captchaVerification = await verifyCaptcha(token, "coolButton", transactionData, {
+      accountId: user?.userId,
+      email: shippingInfo.email,
+      phoneNumber: shippingInfo.phone || undefined,
+    });
+
+    if (!captchaVerification.success) {
+      setErrors((prev) => ({
+        ...prev,
+        submit: captchaVerification.message || "Captcha verification failed",
+      }));
+      return;
+    }
+
+    // Log fraud prevention assessment if available
+    if (captchaVerification.fraudPrevention) {
+      console.log("Fraud Prevention Assessment:", captchaVerification.fraudPrevention);
+    }
+
+  
   };
 
   return (
@@ -158,7 +249,7 @@ export default function CheckoutPage() {
 
       {/* Guest checkout notice */}
       {!user && (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-pv-gray-700 mb-6 flex items-center justify-between">
+        <div className="p-3 bg-green-50 border border-green-200 rounded-md text-sm text-pv-gray-700 mb-6 flex items-center justify-between">
           <span>Checking out as a guest.</span>
           <Link href="/login" className="text-pv-blue font-medium hover:underline">
             Sign in for faster checkout
@@ -337,7 +428,7 @@ export default function CheckoutPage() {
           {step === "payment" && (
             <div className="bg-white rounded-lg border border-gray-200 p-6">
               <h2 className="font-bold text-lg mb-4">Payment Information</h2>
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-pv-blue mb-4">
+              <div className="p-3 bg-green-50 border border-green-200 rounded-md text-sm text-pv-blue mb-4">
                 All major credit and debit cards accepted. Your payment information is encrypted and secure.
               </div>
               <div className="space-y-4">
@@ -515,6 +606,12 @@ export default function CheckoutPage() {
                   className="px-6 py-3 border border-pv-gray-300 rounded-md text-sm font-medium hover:bg-pv-gray-100 transition-colors"
                 >
                   Back
+                </button>
+                <button
+                  onClick={handleCoolStuff}
+                  className="flex-1 bg-pv-yellow text-pv-gray-900 font-bold py-3 rounded-md hover:bg-pv-yellow-dark transition-colors"
+                >
+                  Cool Stuff
                 </button>
                 <button
                   onClick={handlePlaceOrder}
